@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
+import { Plus, X, Percent } from "lucide-react";
 import {
   AreaChart,
   Area,
@@ -12,8 +14,14 @@ import {
   ResponsiveContainer,
   Legend,
 } from "recharts";
-import { predictPayoff } from "@/lib/calculations";
-import type { Loan } from "@/lib/schema";
+import {
+  predictPayoff,
+  getEffectiveRateOnDate,
+  sortRateChanges,
+  type RateChange,
+} from "@/lib/calculations";
+import type { Loan, InterestRateChange } from "@/lib/schema";
+import { InterestRatesDialog } from "@/components/rates/interest-rates-dialog";
 
 function fmtINR(v: number) {
   return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -68,30 +76,50 @@ const presets = [
 
 export function PredictorPage({
   loan,
+  rateChanges = [],
   currentBalance,
   startMonth,
   remainingMonths,
 }: {
   loan: Loan;
+  rateChanges?: InterestRateChange[];
   currentBalance: number;
   startMonth: string;
   remainingMonths: number;
 }) {
+  const router = useRouter();
+  const startMonthDate = `${startMonth}-01`;
+  const effectiveStartingRate = useMemo(
+    () => getEffectiveRateOnDate(loan.interestRate, rateChanges, startMonthDate),
+    [loan.interestRate, rateChanges, startMonthDate]
+  );
+  const savedFutureChanges = useMemo(
+    () => sortRateChanges(rateChanges).filter((r) => r.effectiveDate > startMonthDate),
+    [rateChanges, startMonthDate]
+  );
+
   const [extraMonthly, setExtraMonthly] = useState(12500);
   const [extraEmiPerYear, setExtraEmiPerYear] = useState(0);
   const [annualHikePct, setAnnualHikePct] = useState(5);
-  const [interestRate, setInterestRate] = useState(loan.interestRate);
+  const [interestRateOverride, setInterestRateOverride] = useState<number | null>(null);
+  const [whatIfRatesOverride, setWhatIfRatesOverride] = useState<RateChange[] | null>(null);
+  const [newRateDate, setNewRateDate] = useState(`${startMonth}-15`);
+  const [newRateVal, setNewRateVal] = useState("");
+  const [showRatesDialog, setShowRatesDialog] = useState(false);
+
+  const interestRate = interestRateOverride ?? effectiveStartingRate;
+  const whatIfRates = whatIfRatesOverride ?? savedFutureChanges;
 
   const withPrepay = useMemo(
     () => predictPayoff(currentBalance, interestRate, loan.emi, startMonth,
-      { extraMonthly, extraEmiPerYear, annualHikePct }, remainingMonths),
-    [currentBalance, interestRate, loan.emi, startMonth, extraMonthly, extraEmiPerYear, annualHikePct, remainingMonths]
+      { extraMonthly, extraEmiPerYear, annualHikePct }, remainingMonths, whatIfRates),
+    [currentBalance, interestRate, loan.emi, startMonth, extraMonthly, extraEmiPerYear, annualHikePct, remainingMonths, whatIfRates]
   );
 
   const noPrepay = useMemo(
     () => predictPayoff(currentBalance, interestRate, loan.emi, startMonth,
-      { extraMonthly: 0, extraEmiPerYear: 0, annualHikePct: 0 }, remainingMonths),
-    [currentBalance, interestRate, loan.emi, startMonth, remainingMonths]
+      { extraMonthly: 0, extraEmiPerYear: 0, annualHikePct: 0 }, remainingMonths, whatIfRates),
+    [currentBalance, interestRate, loan.emi, startMonth, remainingMonths, whatIfRates]
   );
 
   const maxLen = Math.max(withPrepay.schedule.length, noPrepay.schedule.length);
@@ -121,15 +149,58 @@ export function PredictorPage({
     { label: "Total Paid", with: fmtL(withPrepay.totalPaid), without: fmtL(noPrepay.totalPaid) },
   ];
 
+  function addWhatIfRate() {
+    const r = parseFloat(newRateVal);
+    if (!newRateDate || Number.isNaN(r) || r <= 0 || r > 50) return;
+    const base = whatIfRatesOverride ?? savedFutureChanges;
+    setWhatIfRatesOverride(
+      sortRateChanges([
+        ...base.filter((x) => x.effectiveDate !== newRateDate),
+        { effectiveDate: newRateDate, interestRate: r },
+      ])
+    );
+    setNewRateVal("");
+  }
+
+  function removeWhatIfRate(effectiveDate: string) {
+    const base = whatIfRatesOverride ?? savedFutureChanges;
+    setWhatIfRatesOverride(base.filter((x) => x.effectiveDate !== effectiveDate));
+  }
+
   return (
+    <>
+    <InterestRatesDialog
+      open={showRatesDialog}
+      loanId={loan.id}
+      baseRate={loan.interestRate}
+      loanStartDate={loan.startDate}
+      rateChanges={rateChanges}
+      onClose={() => setShowRatesDialog(false)}
+      onChanged={() => {
+        setInterestRateOverride(null);
+        setWhatIfRatesOverride(null);
+        router.refresh();
+      }}
+    />
     <motion.div variants={container} initial="hidden" animate="show" className="space-y-8 pt-8">
-      <motion.div variants={item}>
-        <h1 className="text-3xl font-bold tracking-tight">
-          <span className="gradient-text">Loan</span> Predictor
-        </h1>
-        <p style={{ color: "var(--text-secondary)" }} className="mt-1">
-          Outstanding: {fmtL(currentBalance)} · Configure prepayment strategies below
-        </p>
+      <motion.div variants={item} className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">
+            <span className="gradient-text">Loan</span> Predictor
+          </h1>
+          <p style={{ color: "var(--text-secondary)" }} className="mt-1">
+            Outstanding: {fmtL(currentBalance)} · Configure prepayment strategies below
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowRatesDialog(true)}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition-all"
+          style={{ background: "rgba(59,130,246,0.18)", color: "#60a5fa", border: "1px solid rgba(59,130,246,0.3)" }}
+        >
+          <Percent size={14} />
+          Manage Saved Rates
+        </button>
       </motion.div>
 
       <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
@@ -140,11 +211,11 @@ export function PredictorPage({
             <h3 className="text-sm font-medium gradient-text">Prepayment Config</h3>
 
             <SliderField
-              label="Interest Rate"
+              label="Starting Interest Rate"
               value={interestRate}
-              onChange={setInterestRate}
-              min={5} max={15} step={0.1}
-              display={`${interestRate.toFixed(1)}%`}
+              onChange={setInterestRateOverride}
+              min={5} max={15} step={0.05}
+              display={`${Number(interestRate.toFixed(2))}%`}
               accent="#3b82f6"
             />
             <SliderField
@@ -171,6 +242,81 @@ export function PredictorPage({
               display={`${annualHikePct}%`}
               accent="#f59e0b"
             />
+          </div>
+
+          {/* What-if Rate Changes by Date */}
+          <div className="glass p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
+                Rate Changes From Date
+              </p>
+              {whatIfRatesOverride !== null && (
+                <button
+                  type="button"
+                  onClick={() => setWhatIfRatesOverride(null)}
+                  className="text-[11px] text-blue-400 hover:underline"
+                >
+                  Reset to saved
+                </button>
+              )}
+            </div>
+
+            {whatIfRates.length > 0 && (
+              <div className="space-y-1.5">
+                {whatIfRates.map((rc) => (
+                  <div
+                    key={rc.effectiveDate}
+                    className="flex items-center justify-between px-3 py-1.5 rounded-lg text-xs"
+                    style={{ background: "rgba(59,130,246,0.1)", border: "1px solid rgba(59,130,246,0.2)" }}
+                  >
+                    <span className="text-slate-200">
+                      <span className="font-semibold text-blue-300">{Number(rc.interestRate.toFixed(2))}%</span>
+                      {" "}from {rc.effectiveDate}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeWhatIfRate(rc.effectiveDate)}
+                      aria-label={`Remove simulated rate change on ${rc.effectiveDate}`}
+                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-red-400"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex gap-2 items-center">
+              <input
+                type="date"
+                aria-label="Simulated rate change date"
+                value={newRateDate}
+                onChange={(e) => setNewRateDate(e.target.value)}
+                className="flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-xs"
+                style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.1)", color: "var(--text-primary)" }}
+              />
+              <input
+                type="number"
+                aria-label="Simulated interest rate percentage"
+                step="0.05"
+                min="0.1"
+                max="50"
+                placeholder="Rate %"
+                value={newRateVal}
+                onChange={(e) => setNewRateVal(e.target.value)}
+                className="w-20 rounded-lg px-2.5 py-1.5 text-xs"
+                style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.1)", color: "var(--text-primary)" }}
+              />
+              <button
+                type="button"
+                onClick={addWhatIfRate}
+                aria-label="Add simulated rate change"
+                className="p-1.5 rounded-lg transition-colors"
+                style={{ background: "rgba(59,130,246,0.22)", color: "#60a5fa", border: "1px solid rgba(59,130,246,0.3)" }}
+              >
+                <Plus size={14} />
+              </button>
+            </div>
           </div>
 
           {/* Presets */}
@@ -277,6 +423,7 @@ export function PredictorPage({
         </motion.div>
       </div>
     </motion.div>
+    </>
   );
 }
 

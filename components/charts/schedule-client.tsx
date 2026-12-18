@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { Pencil, X } from "lucide-react";
+import { Pencil, X, Percent } from "lucide-react";
 import {
   AreaChart,
   Area,
@@ -19,6 +19,8 @@ import {
   Legend,
 } from "recharts";
 import type { AmortizationRow } from "@/lib/calculations";
+import type { InterestRateChange } from "@/lib/schema";
+import { InterestRatesDialog } from "@/components/rates/interest-rates-dialog";
 
 function fmtINR(v: number) {
   return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -275,15 +277,24 @@ export function ScheduleClient({
   baselineSchedule,
   actualMonths,
   lastActualMonth,
+  loanId,
+  baseRate,
+  loanStartDate,
+  rateChanges = [],
 }: {
   schedule: AmortizationRow[];
   baselineSchedule: AmortizationRow[];
   actualMonths: number;
   lastActualMonth: string;
+  loanId: number;
+  baseRate: number;
+  loanStartDate: string;
+  rateChanges?: InterestRateChange[];
 }) {
   const router = useRouter();
   const [view, setView] = useState<"yearly" | "monthly">("monthly");
   const [showAdd, setShowAdd] = useState(false);
+  const [showRates, setShowRates] = useState(false);
   const [editRecord, setEditRecord] = useState<{ id: number; month: string; amount: number; outstandingBalance: number | null } | null>(null);
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const lastActualRowRef = useRef<HTMLTableRowElement>(null);
@@ -328,6 +339,15 @@ export function ScheduleClient({
 
   return (
     <>
+    <InterestRatesDialog
+      open={showRates}
+      loanId={loanId}
+      baseRate={baseRate}
+      loanStartDate={loanStartDate}
+      rateChanges={rateChanges}
+      onClose={() => setShowRates(false)}
+      onChanged={() => router.refresh()}
+    />
     {showAdd && (
       <AddInterestDialog
         lastMonth={lastActualMonth}
@@ -343,22 +363,35 @@ export function ScheduleClient({
       />
     )}
     <motion.div variants={container} initial="hidden" animate="show" className="space-y-8 pt-8">
-      <motion.div variants={item} className="flex items-start justify-between">
+      <motion.div variants={item} className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">
             <span className="gradient-text">Amortization</span> Schedule
           </h1>
           <p style={{ color: "var(--text-secondary)" }} className="mt-1">
             {actualMonths} actual months + {schedule.length - actualMonths} projected
+            {rateChanges.length > 0 ? ` · ${rateChanges.length} rate change${rateChanges.length === 1 ? "" : "s"}` : ""}
           </p>
         </div>
-        <button
-          onClick={() => setShowAdd(true)}
-          className="px-4 py-2 rounded-xl text-sm font-medium transition-all"
-          style={{ background: "rgba(245,158,11,0.2)", color: "#fbbf24", border: "1px solid rgba(245,158,11,0.3)" }}
-        >
-          + Add Interest
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowRates(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition-all"
+            style={{ background: "rgba(59,130,246,0.18)", color: "#60a5fa", border: "1px solid rgba(59,130,246,0.3)" }}
+          >
+            <Percent size={14} />
+            Change Rate
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdd(true)}
+            className="px-4 py-2 rounded-xl text-sm font-medium transition-all"
+            style={{ background: "rgba(245,158,11,0.2)", color: "#fbbf24", border: "1px solid rgba(245,158,11,0.3)" }}
+          >
+            + Add Interest
+          </button>
+        </div>
       </motion.div>
 
       {/* Balance Curve */}
@@ -476,6 +509,7 @@ export function ScheduleClient({
                 <tr>
                   <th>Month</th>
                   <th>Status</th>
+                  <th className="text-right">Rate</th>
                   <th className="text-right">Disbursed</th>
                   <th className="text-right">EMI</th>
                   <th className="text-right">Prepayment</th>
@@ -486,7 +520,13 @@ export function ScheduleClient({
                 </tr>
               </thead>
               <tbody>
-                {schedule.map((row, i) => (
+                {schedule.map((row, i) => {
+                  const prevRate = i > 0 ? schedule[i - 1].interestRate : undefined;
+                  const rateChanged =
+                    row.interestRate !== undefined &&
+                    prevRate !== undefined &&
+                    Math.abs(row.interestRate - prevRate) > 0.0001;
+                  return (
                   <tr
                     key={row.month}
                     ref={i === actualMonths - 1 ? lastActualRowRef : undefined}
@@ -503,6 +543,22 @@ export function ScheduleClient({
                       >
                         {row.isActual ? "Actual" : "Projected"}
                       </span>
+                    </td>
+                    <td className="text-right">
+                      {row.interestRate !== undefined ? (
+                        <span
+                          className={rateChanged ? "inline-flex px-2 py-0.5 rounded-full text-xs font-semibold" : "text-xs"}
+                          style={
+                            rateChanged
+                              ? { background: "rgba(59,130,246,0.18)", color: "#60a5fa" }
+                              : { color: "var(--text-secondary)" }
+                          }
+                        >
+                          {Number(row.interestRate.toFixed(2))}%
+                        </span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="text-right" style={{ color: row.disbursed ? "#60a5fa" : undefined }}>
                       {row.disbursed ? fmtINR(row.disbursed) : "—"}
@@ -533,7 +589,8 @@ export function ScheduleClient({
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}

@@ -1,13 +1,14 @@
-import { getLoanSummary, getInterestRecords } from "@/lib/queries";
+import { getLoanSummary, getInterestRecords, getInterestRateChanges } from "@/lib/queries";
 import { addMonths } from "@/lib/calculations";
 import { PredictorPage } from "@/components/predictor/predictor-page";
 
 export const dynamic = "force-dynamic";
 
 export default async function PredictPage() {
-  const [summary, interestRecords] = await Promise.all([
+  const [summary, interestRecords, rateChanges] = await Promise.all([
     getLoanSummary(1),
     getInterestRecords(1),
+    getInterestRateChanges(1),
   ]);
 
   if (!summary) return <p>Loan not found</p>;
@@ -24,6 +25,7 @@ export default async function PredictPage() {
   return (
     <PredictorPage
       loan={loan}
+      rateChanges={rateChanges}
       currentBalance={outstandingBalance}
       startMonth={nextMonth}
       remainingMonths={remainingMonths}

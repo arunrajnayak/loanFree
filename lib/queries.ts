@@ -1,14 +1,42 @@
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, asc, and, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import {
   loans,
   disbursements,
   payments,
   interestRecords,
+  interestRateChanges,
   predictionScenarios,
   type Loan,
   type Payment,
 } from "./schema";
+
+let ensureRateTablePromise: Promise<void> | null = null;
+
+/**
+ * Ensures the interest_rate_changes table exists on existing local/Turso DBs
+ * that may not have run drizzle-kit migrate after deployment.
+ */
+export async function ensureInterestRateChangesTable() {
+  if (!ensureRateTablePromise) {
+    ensureRateTablePromise = (async () => {
+      await getDb().run(sql`
+        CREATE TABLE IF NOT EXISTS interest_rate_changes (
+          id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+          loan_id integer NOT NULL REFERENCES loans(id),
+          effective_date text NOT NULL,
+          interest_rate real NOT NULL,
+          notes text,
+          created_at text NOT NULL
+        )
+      `);
+    })().catch((err) => {
+      ensureRateTablePromise = null;
+      throw err;
+    });
+  }
+  await ensureRateTablePromise;
+}
 
 export async function getLoanById(id: number) {
   return await getDb().select().from(loans).where(eq(loans.id, id)).get();
@@ -42,6 +70,16 @@ export async function getInterestRecords(loanId: number) {
     .from(interestRecords)
     .where(eq(interestRecords.loanId, loanId))
     .orderBy(interestRecords.month)
+    .all();
+}
+
+export async function getInterestRateChanges(loanId: number) {
+  await ensureInterestRateChangesTable();
+  return await getDb()
+    .select()
+    .from(interestRateChanges)
+    .where(eq(interestRateChanges.loanId, loanId))
+    .orderBy(asc(interestRateChanges.effectiveDate), asc(interestRateChanges.id))
     .all();
 }
 

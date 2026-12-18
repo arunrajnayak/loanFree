@@ -57,6 +57,19 @@ export const interestRecords = sqliteTable("interest_records", {
   outstandingBalance: real("outstanding_balance"),
 });
 
+export const interestRateChanges = sqliteTable("interest_rate_changes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  loanId: integer("loan_id")
+    .notNull()
+    .references(() => loans.id),
+  effectiveDate: text("effective_date").notNull(), // "2025-04-15"
+  interestRate: real("interest_rate").notNull(),
+  notes: text("notes"),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
 export const predictionScenarios = sqliteTable("prediction_scenarios", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   loanId: integer("loan_id")
@@ -78,4 +91,5 @@ export type NewLoan = typeof loans.$inferInsert;
 export type Disbursement = typeof disbursements.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
 export type InterestRecord = typeof interestRecords.$inferSelect;
+export type InterestRateChange = typeof interestRateChanges.$inferSelect;
 export type PredictionScenario = typeof predictionScenarios.$inferSelect;

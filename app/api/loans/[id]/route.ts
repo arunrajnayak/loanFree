@@ -9,7 +9,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const summary = getLoanSummary(parseInt(id));
+  const summary = await getLoanSummary(parseInt(id));
   if (!summary) {
     return NextResponse.json({ error: "Loan not found" }, { status: 404 });
   }
@@ -23,7 +23,7 @@ export async function PUT(
   const { id } = await params;
   const body = await request.json();
   const db = getDb();
-  const result = db
+  const result = await db
     .update(loans)
     .set({
       ...body,

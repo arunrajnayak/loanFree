@@ -1,16 +1,17 @@
-import { getLoanSummary, getInterestRecords, getDisbursements, getPayments } from "@/lib/queries";
-import { buildActualSchedule, predictPayoff, addMonths } from "@/lib/calculations";
+import { getLoanSummary, getInterestRecords, getDisbursements, getPayments, getInterestRateChanges } from "@/lib/queries";
+import { buildActualSchedule, predictPayoff, addMonths, getEffectiveRateForMonth } from "@/lib/calculations";
 import { ScheduleClient } from "@/components/charts/schedule-client";
 import type { InterestRecord, Disbursement, Payment } from "@/lib/schema";
 
 export const dynamic = "force-dynamic";
 
 export default async function SchedulePage() {
-  const [summary, interestRecords, disbursementsList, allPayments] = await Promise.all([
+  const [summary, interestRecords, disbursementsList, allPayments, rateChanges] = await Promise.all([
     getLoanSummary(1),
     getInterestRecords(1),
     getDisbursements(1),
     getPayments(1),
+    getInterestRateChanges(1),
   ]);
 
   if (!summary) return <p>Loan not found</p>;
@@ -64,6 +65,7 @@ export default async function SchedulePage() {
       interest: interestCharged,
       outstandingBalance: runningBalance,
       prepayment: monthPrepay,
+      interestRate: getEffectiveRateForMonth(loan.interestRate, m, rateChanges),
       disbursed: monthDisbAmount,
       interestRecordId: r?.id,
       actualOutstandingBalance: r?.outstandingBalance ?? null,
@@ -116,13 +118,15 @@ export default async function SchedulePage() {
   const projection = predictPayoff(
     currentBalance, loan.interestRate, loan.emi, nextMonth,
     { extraMonthly: 12500, extraEmiPerYear: 0, annualHikePct: 5 },
-    remainingMonths
+    remainingMonths,
+    rateChanges
   );
 
   const baseline = predictPayoff(
     runningBalanceNoPrep, loan.interestRate, loan.emi, nextMonth,
     { extraMonthly: 0, extraEmiPerYear: 0, annualHikePct: 0 },
-    remainingMonths
+    remainingMonths,
+    rateChanges
   );
 
   return (
@@ -131,6 +135,10 @@ export default async function SchedulePage() {
       baselineSchedule={[...actualScheduleNoPrep, ...baseline.schedule]}
       actualMonths={actualSchedule.length}
       lastActualMonth={lastMonth}
+      loanId={loan.id}
+      baseRate={loan.interestRate}
+      loanStartDate={loan.startDate}
+      rateChanges={rateChanges}
     />
   );
 }

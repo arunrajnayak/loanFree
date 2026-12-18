@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion, animate, type Variants } from "framer-motion";
+import { Pencil } from "lucide-react";
 import {
   AreaChart, Area, LineChart, Line, XAxis, YAxis,
   CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell,
 } from "recharts";
-import type { Loan, Payment, InterestRecord } from "@/lib/schema";
+import type { Loan, Payment, InterestRecord, InterestRateChange } from "@/lib/schema";
+import { InterestRatesDialog } from "@/components/rates/interest-rates-dialog";
 
 // ── Formatters ──────────────────────────────────────────────────────────────
 function fmtINR(v: number) {
@@ -130,11 +133,14 @@ interface BalanceTrendItem { month: string; actualBalance: number; baselineBalan
 
 // ════════════════════════════════════════════════════════════════════════════
 export function DashboardClient({
-  loan, stats, recentPayments, interestRecords, balanceTrendData,
+  loan, rateChanges = [], currentInterestRate, stats, recentPayments, interestRecords, balanceTrendData,
 }: {
-  loan: Loan; stats: DashboardStats; recentPayments: Payment[];
+  loan: Loan; rateChanges?: InterestRateChange[]; currentInterestRate?: number; stats: DashboardStats; recentPayments: Payment[];
   interestRecords: InterestRecord[]; balanceTrendData: BalanceTrendItem[];
 }) {
+  const router = useRouter();
+  const [showRatesDialog, setShowRatesDialog] = useState(false);
+  const activeRate = currentInterestRate ?? loan.interestRate;
   const totalMonths = loan.tenureYears * 12;
   const pctRepaid   = stats.totalDisbursed > 0 ? (stats.totalPrincipalPaid / stats.totalDisbursed) * 100 : 0;
   const pctTime     = (stats.emiPaymentsCount / totalMonths) * 100;
@@ -156,6 +162,16 @@ export function DashboardClient({
   const pieTotal = pieData.reduce((s, d) => s + d.value, 0);
 
   return (
+    <>
+    <InterestRatesDialog
+      open={showRatesDialog}
+      loanId={loan.id}
+      baseRate={loan.interestRate}
+      loanStartDate={loan.startDate}
+      rateChanges={rateChanges}
+      onClose={() => setShowRatesDialog(false)}
+      onChanged={() => router.refresh()}
+    />
     <motion.div variants={wrap} initial="hidden" animate="show" className="space-y-5 pt-6">
 
       {/* ── HEADER ─────────────────────────────────────────────────────────── */}
@@ -174,8 +190,17 @@ export function DashboardClient({
           <div>
             <h1 className="text-3xl font-bold text-white tracking-tight mb-2">{loan.name}</h1>
             <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowRatesDialog(true)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full transition-colors hover:bg-blue-500/20"
+                style={{ background: "rgba(59,130,246,0.14)", color: "#93c5fd", border: "1px solid rgba(59,130,246,0.3)" }}
+                title="Manage interest rate changes"
+              >
+                <span>{Number(activeRate.toFixed(3))}% p.a.</span>
+                <Pencil size={10} />
+              </button>
               {[
-                `${loan.interestRate}% p.a.`,
                 `${loan.tenureYears}-yr tenure`,
                 `EMI ${fmtINR(loan.emi)}/mo`,
                 `${stats.disbursementCount} tranches`,
@@ -512,5 +537,6 @@ export function DashboardClient({
       </motion.div>
 
     </motion.div>
+    </>
   );
 }

@@ -1,16 +1,17 @@
-import { getLoanSummary, getPayments, getInterestRecords, getDisbursements } from "@/lib/queries";
-import { buildActualSchedule, predictPayoff, addMonths } from "@/lib/calculations";
+import { getLoanSummary, getPayments, getInterestRecords, getDisbursements, getInterestRateChanges } from "@/lib/queries";
+import { buildActualSchedule, predictPayoff, addMonths, getEffectiveRateOnDate } from "@/lib/calculations";
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import type { InterestRecord, Disbursement, Payment } from "@/lib/schema";
 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const [summary, allPayments, interestRecords, disbursementsList] = await Promise.all([
+  const [summary, allPayments, interestRecords, disbursementsList, rateChanges] = await Promise.all([
     getLoanSummary(1),
     getPayments(1),
     getInterestRecords(1),
     getDisbursements(1),
+    getInterestRateChanges(1),
   ]);
 
   if (!summary) {
@@ -96,15 +97,21 @@ export default async function DashboardPage() {
   const projection = predictPayoff(
     runningBalance, loan.interestRate, loan.emi, nextMonth,
     { extraMonthly: 12500, extraEmiPerYear: 0, annualHikePct: 5 },
-    remainingMonths
+    remainingMonths,
+    rateChanges
   );
 
   // Project baseline (no prepayments)
   const baseline = predictPayoff(
     runningBalanceNoPrep, loan.interestRate, loan.emi, nextMonth,
     { extraMonthly: 0, extraEmiPerYear: 0, annualHikePct: 0 },
-    remainingMonths
+    remainingMonths,
+    rateChanges
   );
+
+  const now = new Date();
+  const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const currentInterestRate = getEffectiveRateOnDate(loan.interestRate, rateChanges, todayISO);
 
   const fullSchedule = [...actualSchedule, ...projection.schedule];
   const fullBaselineSchedule = [...actualScheduleNoPrep, ...baseline.schedule];
@@ -127,6 +134,8 @@ export default async function DashboardPage() {
   return (
     <DashboardClient
       loan={loan}
+      rateChanges={rateChanges}
+      currentInterestRate={currentInterestRate}
       stats={{
         outstandingBalance,
         totalDisbursed,

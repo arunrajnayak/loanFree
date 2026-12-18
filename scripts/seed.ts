@@ -51,6 +51,7 @@ function main() {
 
   // Clear existing data
   sqlite.exec("DELETE FROM prediction_scenarios");
+  sqlite.exec("DELETE FROM interest_rate_changes");
   sqlite.exec("DELETE FROM interest_records");
   sqlite.exec("DELETE FROM payments");
   sqlite.exec("DELETE FROM disbursements");
